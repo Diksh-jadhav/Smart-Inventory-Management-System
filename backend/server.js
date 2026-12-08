@@ -1,6 +1,13 @@
 require('dotenv').config();
+const purchaseOrderRoutes = require('./routes/purchaseOrderRoutes');
+const orderRoutes = require('./routes/orderRoutes');
+const paymentRoutes = require('./routes/paymentRoutes');
+const customerRoutes = require('./routes/customerRoutes');
+const categoryRoutes = require('./routes/categoryRoutes');
 const verifyToken = require('./middleware/authMiddleware');
 const authRoutes = require('./routes/authRoutes');
+const supplierRoutes = require('./routes/supplierRoutes');
+const productRoutes = require('./routes/productRoutes');
 const authorizeRole = require('./middleware/roleMiddleware');
 
 const express = require('express');
@@ -10,6 +17,13 @@ const app = express();
 
 app.use(express.json());
 app.use('/api/auth', authRoutes);
+app.use('/api/categories', categoryRoutes);
+app.use('/api/suppliers', supplierRoutes);
+app.use('/api/products', productRoutes);
+app.use('/api/customers', customerRoutes);
+app.use('/api/orders', orderRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/purchase-orders', purchaseOrderRoutes);
 
 
 app.get('/', (req, res) => {
