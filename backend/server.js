@@ -9,6 +9,8 @@ const authRoutes = require('./routes/authRoutes');
 const supplierRoutes = require('./routes/supplierRoutes');
 const productRoutes = require('./routes/productRoutes');
 const authorizeRole = require('./middleware/roleMiddleware');
+const reportRoutes = require('./routes/reportRoutes');
+const invoiceRoutes = require('./routes/invoiceRoutes');
 
 const express = require('express');
 const pool = require('./config/db');
@@ -24,7 +26,8 @@ app.use('/api/customers', customerRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/purchase-orders', purchaseOrderRoutes);
-
+app.use('/api/reports', reportRoutes);
+app.use('/api/invoices', invoiceRoutes);
 
 app.get('/', (req, res) => {
     res.send('Smart Inventory Backend is running!');
