@@ -1,10 +1,10 @@
+
 const pool = require('../config/db');
 const Joi = require('joi');
 
 // Payment validation schema
 const paymentSchema = Joi.object({
     order_id: Joi.number().integer().positive().required(),
-
     amount: Joi.number().positive().required(),
 
     payment_method: Joi.string()
@@ -34,7 +34,7 @@ const addPayment = async (req, res) => {
 
         await client.query('BEGIN');
 
-        // Check and lock the order
+        // Check and lock order
         const orderResult = await client.query(
             `SELECT id, total_amount, status
              FROM orders
@@ -121,19 +121,77 @@ const addPayment = async (req, res) => {
         }
     }
 };
+
+
+const getAllPayments = async (req, res) => {
+    try {
+        const page = Math.max(parseInt(req.query.page) || 1, 1);
+
+        const limit = Math.min(
+            Math.max(parseInt(req.query.limit) || 50, 1),
+            100
+        );
+
+        const offset = (page - 1) * limit;
+
+        // Fetch paginated payments
+        const result = await pool.query(
+            `SELECT
+                p.id,
+                p.order_id,
+                c.name AS customer,
+                p.amount,
+                p.payment_method,
+                p.payment_status,
+                p.transaction_reference,
+                p.paid_at,
+                o.total_amount
+             FROM payments p
+             JOIN orders o ON p.order_id = o.id
+             LEFT JOIN customers c ON o.customer_id = c.id
+             ORDER BY p.paid_at DESC NULLS LAST, p.id DESC
+             LIMIT $1 OFFSET $2`,
+            [limit, offset]
+        );
+
+        // Get total payment count
+        const countResult = await pool.query(
+            'SELECT COUNT(*) FROM payments'
+        );
+
+        const totalPayments = Number(countResult.rows[0].count);
+
+        const totalPages = Math.ceil(totalPayments / limit);
+
+        return res.status(200).json({
+            message: 'Payments fetched successfully',
+            count: result.rows.length,
+            totalPayments,
+            currentPage: page,
+            totalPages,
+            payments: result.rows
+        });
+
+    } catch (error) {
+        console.error('Get all payments error:', error);
+
+        return res.status(500).json({
+            message: 'Internal server error'
+        });
+    }
+};
+
 // Get payments by order ID
 const getPaymentsByOrderId = async (req, res) => {
     try {
         const { orderId } = req.params;
 
-        // Validate order ID
         if (!/^\d+$/.test(orderId) || Number(orderId) <= 0) {
             return res.status(400).json({
                 message: 'Invalid order ID'
             });
         }
 
-        // Check whether order exists
         const orderResult = await pool.query(
             `SELECT id FROM orders WHERE id = $1`,
             [orderId]
@@ -145,7 +203,6 @@ const getPaymentsByOrderId = async (req, res) => {
             });
         }
 
-        // Fetch payments
         const result = await pool.query(
             `SELECT
                 id AS payment_id,
@@ -182,14 +239,12 @@ const getPaymentSummary = async (req, res) => {
     try {
         const { orderId } = req.params;
 
-        // Validate order ID
         if (!/^\d+$/.test(orderId) || Number(orderId) <= 0) {
             return res.status(400).json({
                 message: 'Invalid order ID'
             });
         }
 
-        // Fetch order and payment summary
         const result = await pool.query(
             `SELECT
                 o.id AS order_id,
@@ -247,8 +302,10 @@ const getPaymentSummary = async (req, res) => {
         });
     }
 };
+
 module.exports = {
     addPayment,
+    getAllPayments,
     getPaymentsByOrderId,
     getPaymentSummary
 };

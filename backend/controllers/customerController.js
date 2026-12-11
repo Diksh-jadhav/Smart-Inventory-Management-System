@@ -10,22 +10,66 @@ const customerSchema = Joi.object({
     address: Joi.string().allow('', null).optional()
 });
 
-// Get all customers
+// Get customers with pagination and search
 const getCustomers = async (req, res) => {
     try {
-        const result = await pool.query(
-            'SELECT * FROM customers ORDER BY id ASC'
+        const page = Math.max(parseInt(req.query.page) || 1, 1);
+
+        const limit = Math.min(
+            Math.max(parseInt(req.query.limit) || 50, 1),
+            100
         );
 
-        res.status(200).json({
+        const search = (req.query.search || '').trim();
+        const offset = (page - 1) * limit;
+
+        let searchCondition = '';
+        let queryParams = [];
+        
+        if (search) {
+            searchCondition = `
+                WHERE name ILIKE $1
+                   OR phone ILIKE $1
+                   OR email ILIKE $1
+            `;
+            queryParams.push(`%${search}%`);
+        }
+
+        const limitPosition = queryParams.length + 1;
+        const offsetPosition = queryParams.length + 2;
+
+        const result = await pool.query(
+            `SELECT *
+             FROM customers
+             ${searchCondition}
+             ORDER BY id ASC
+             LIMIT $${limitPosition}
+             OFFSET $${offsetPosition}`,
+            [...queryParams, limit, offset]
+        );
+
+        const countResult = await pool.query(
+            `SELECT COUNT(*)
+             FROM customers
+             ${searchCondition}`,
+            queryParams
+        );
+
+        const totalCustomers = Number(countResult.rows[0].count);
+
+        return res.status(200).json({
             message: 'Customers fetched successfully',
+            count: result.rows.length,
+            totalCustomers,
+            currentPage: page,
+            totalPages: Math.ceil(totalCustomers / limit),
             customers: result.rows
         });
 
     } catch (error) {
         console.error('Get customers error:', error.message);
 
-        res.status(500).json({
+        return res.status(500).json({
             message: 'Internal server error'
         });
     }
@@ -57,7 +101,7 @@ const createCustomer = async (req, res) => {
             ]
         );
 
-        res.status(201).json({
+        return res.status(201).json({
             message: 'Customer created successfully',
             customer: result.rows[0]
         });
@@ -65,12 +109,13 @@ const createCustomer = async (req, res) => {
     } catch (error) {
         console.error('Create customer error:', error.message);
 
-        res.status(500).json({
+        return res.status(500).json({
             message: 'Internal server error'
         });
     }
 };
 
+// Update customer
 const updateCustomer = async (req, res) => {
     try {
         const customerId = req.params.id;
@@ -108,7 +153,7 @@ const updateCustomer = async (req, res) => {
             });
         }
 
-        res.status(200).json({
+        return res.status(200).json({
             message: 'Customer updated successfully',
             customer: result.rows[0]
         });
@@ -116,12 +161,13 @@ const updateCustomer = async (req, res) => {
     } catch (error) {
         console.error('Update customer error:', error.message);
 
-        res.status(500).json({
+        return res.status(500).json({
             message: 'Internal server error'
         });
     }
 };
 
+// Delete customer
 const deleteCustomer = async (req, res) => {
     try {
         const customerId = req.params.id;
@@ -139,7 +185,7 @@ const deleteCustomer = async (req, res) => {
             });
         }
 
-        res.status(200).json({
+        return res.status(200).json({
             message: 'Customer deleted successfully',
             customer: result.rows[0]
         });
@@ -153,7 +199,7 @@ const deleteCustomer = async (req, res) => {
 
         console.error('Delete customer error:', error.message);
 
-        res.status(500).json({
+        return res.status(500).json({
             message: 'Internal server error'
         });
     }
@@ -165,6 +211,3 @@ module.exports = {
     updateCustomer,
     deleteCustomer
 };
-
-
-

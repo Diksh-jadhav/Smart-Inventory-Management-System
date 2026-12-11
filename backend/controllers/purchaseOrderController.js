@@ -1,3 +1,4 @@
+
 const pool = require('../config/db');
 const Joi = require('joi');
 
@@ -20,6 +21,7 @@ const purchaseOrderSchema = Joi.object({
 // Create purchase order
 const createPurchaseOrder = async (req, res) => {
     let client;
+    let transactionStarted = false;
 
     try {
         const { error, value } = purchaseOrderSchema.validate(req.body);
@@ -31,13 +33,13 @@ const createPurchaseOrder = async (req, res) => {
         }
 
         client = await pool.connect();
-
         await client.query('BEGIN');
+        transactionStarted = true;
 
         let totalAmount = 0;
         const purchaseItems = [];
 
-        // Calculate purchase order total
+        // Validate products and calculate total
         for (const item of value.items) {
             const productResult = await client.query(
                 `SELECT id, name
@@ -48,6 +50,7 @@ const createPurchaseOrder = async (req, res) => {
 
             if (productResult.rows.length === 0) {
                 await client.query('ROLLBACK');
+                transactionStarted = false;
 
                 return res.status(404).json({
                     message: `Product ${item.product_id} not found`
@@ -74,11 +77,7 @@ const createPurchaseOrder = async (req, res) => {
                 (supplier_id, user_id, total_amount, status)
              VALUES ($1, $2, $3, 'pending')
              RETURNING *`,
-            [
-                value.supplier_id,
-                req.user.id,
-                totalAmount
-            ]
+            [value.supplier_id, req.user.id, totalAmount]
         );
 
         const purchaseOrder = orderResult.rows[0];
@@ -100,6 +99,7 @@ const createPurchaseOrder = async (req, res) => {
         }
 
         await client.query('COMMIT');
+        transactionStarted = false;
 
         return res.status(201).json({
             message: 'Purchase order created successfully',
@@ -108,7 +108,7 @@ const createPurchaseOrder = async (req, res) => {
         });
 
     } catch (error) {
-        if (client) {
+        if (client && transactionStarted) {
             await client.query('ROLLBACK');
         }
 
@@ -125,14 +125,20 @@ const createPurchaseOrder = async (req, res) => {
         });
 
     } finally {
-        if (client) {
-            client.release();
-        }
+        if (client) client.release();
     }
 };
-// Get all purchase orders
+
+// Get all purchase orders with pagination
 const getPurchaseOrders = async (req, res) => {
     try {
+        const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+        const limit = Math.min(
+            Math.max(parseInt(req.query.limit, 10) || 50, 1),
+            100
+        );
+        const offset = (page - 1) * limit;
+
         const result = await pool.query(
             `SELECT
                 po.id,
@@ -146,11 +152,24 @@ const getPurchaseOrders = async (req, res) => {
              FROM purchase_orders po
              LEFT JOIN suppliers s ON po.supplier_id = s.id
              LEFT JOIN users u ON po.user_id = u.id
-             ORDER BY po.created_at DESC`
+             ORDER BY po.created_at DESC, po.id DESC
+             LIMIT $1 OFFSET $2`,
+            [limit, offset]
         );
 
+        const countResult = await pool.query(
+            'SELECT COUNT(*) FROM purchase_orders'
+        );
+
+        const totalOrders = Number(countResult.rows[0].count);
+        const totalPages = Math.ceil(totalOrders / limit);
+
         return res.status(200).json({
+            message: 'Purchase orders fetched successfully',
             count: result.rows.length,
+            totalOrders,
+            currentPage: page,
+            totalPages,
             purchase_orders: result.rows
         });
 
@@ -162,6 +181,7 @@ const getPurchaseOrders = async (req, res) => {
         });
     }
 };
+
 // Get purchase order by ID
 const getPurchaseOrderById = async (req, res) => {
     try {
@@ -224,9 +244,11 @@ const getPurchaseOrderById = async (req, res) => {
         });
     }
 };
-// Receive purchase order
+
+// Receive purchase order and increase stock
 const receivePurchaseOrder = async (req, res) => {
     let client;
+    let transactionStarted = false;
 
     try {
         const { id } = req.params;
@@ -238,8 +260,8 @@ const receivePurchaseOrder = async (req, res) => {
         }
 
         client = await pool.connect();
-
         await client.query('BEGIN');
+        transactionStarted = true;
 
         // Lock purchase order
         const orderResult = await client.query(
@@ -252,6 +274,7 @@ const receivePurchaseOrder = async (req, res) => {
 
         if (orderResult.rows.length === 0) {
             await client.query('ROLLBACK');
+            transactionStarted = false;
 
             return res.status(404).json({
                 message: 'Purchase order not found'
@@ -262,6 +285,7 @@ const receivePurchaseOrder = async (req, res) => {
 
         if (order.status !== 'pending') {
             await client.query('ROLLBACK');
+            transactionStarted = false;
 
             return res.status(400).json({
                 message: `Cannot receive a purchase order with status: ${order.status}`
@@ -280,13 +304,14 @@ const receivePurchaseOrder = async (req, res) => {
 
         if (itemsResult.rows.length === 0) {
             await client.query('ROLLBACK');
+            transactionStarted = false;
 
             return res.status(400).json({
                 message: 'Purchase order has no items'
             });
         }
 
-        // Set stock movement details for the existing trigger
+        // Configure stock movement trigger details
         await client.query(
             `SELECT set_config('app.stock_reason', $1, true)`,
             ['Purchase order received']
@@ -313,7 +338,7 @@ const receivePurchaseOrder = async (req, res) => {
             }
         }
 
-        // Update purchase order status
+        // Mark purchase order as received
         const updatedOrder = await client.query(
             `UPDATE purchase_orders
              SET status = 'received'
@@ -323,6 +348,7 @@ const receivePurchaseOrder = async (req, res) => {
         );
 
         await client.query('COMMIT');
+        transactionStarted = false;
 
         return res.status(200).json({
             message: 'Purchase order received successfully. Stock updated.',
@@ -331,7 +357,7 @@ const receivePurchaseOrder = async (req, res) => {
         });
 
     } catch (error) {
-        if (client) {
+        if (client && transactionStarted) {
             await client.query('ROLLBACK');
         }
 
@@ -342,14 +368,14 @@ const receivePurchaseOrder = async (req, res) => {
         });
 
     } finally {
-        if (client) {
-            client.release();
-        }
+        if (client) client.release();
     }
 };
+
 // Cancel purchase order
 const cancelPurchaseOrder = async (req, res) => {
     let client;
+    let transactionStarted = false;
 
     try {
         const { id } = req.params;
@@ -361,8 +387,8 @@ const cancelPurchaseOrder = async (req, res) => {
         }
 
         client = await pool.connect();
-
         await client.query('BEGIN');
+        transactionStarted = true;
 
         // Lock purchase order
         const orderResult = await client.query(
@@ -375,6 +401,7 @@ const cancelPurchaseOrder = async (req, res) => {
 
         if (orderResult.rows.length === 0) {
             await client.query('ROLLBACK');
+            transactionStarted = false;
 
             return res.status(404).json({
                 message: 'Purchase order not found'
@@ -383,16 +410,15 @@ const cancelPurchaseOrder = async (req, res) => {
 
         const order = orderResult.rows[0];
 
-        // Only pending orders can be cancelled
         if (order.status !== 'pending') {
             await client.query('ROLLBACK');
+            transactionStarted = false;
 
             return res.status(400).json({
                 message: `Cannot cancel a purchase order with status: ${order.status}`
             });
         }
 
-        // Update purchase order status
         const result = await client.query(
             `UPDATE purchase_orders
              SET status = 'cancelled'
@@ -402,6 +428,7 @@ const cancelPurchaseOrder = async (req, res) => {
         );
 
         await client.query('COMMIT');
+        transactionStarted = false;
 
         return res.status(200).json({
             message: 'Purchase order cancelled successfully',
@@ -409,7 +436,7 @@ const cancelPurchaseOrder = async (req, res) => {
         });
 
     } catch (error) {
-        if (client) {
+        if (client && transactionStarted) {
             await client.query('ROLLBACK');
         }
 
@@ -420,11 +447,10 @@ const cancelPurchaseOrder = async (req, res) => {
         });
 
     } finally {
-        if (client) {
-            client.release();
-        }
+        if (client) client.release();
     }
 };
+
 module.exports = {
     createPurchaseOrder,
     getPurchaseOrders,

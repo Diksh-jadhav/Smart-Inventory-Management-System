@@ -167,9 +167,19 @@ const createOrder = async (req, res) => {
         client.release();
     }
 };
-// Get all orders
+
+// Get orders with pagination
 const getOrders = async (req, res) => {
     try {
+        const page = Math.max(parseInt(req.query.page) || 1, 1);
+        const limit = Math.min(
+            Math.max(parseInt(req.query.limit) || 50, 1),
+            100
+        );
+
+        const offset = (page - 1) * limit;
+
+        // Fetch only the required page of orders
         const result = await pool.query(`
             SELECT
                 o.id AS order_id,
@@ -183,12 +193,23 @@ const getOrders = async (req, res) => {
             FROM orders o
             LEFT JOIN customers c ON o.customer_id = c.id
             LEFT JOIN users u ON o.user_id = u.id
-            ORDER BY o.created_at DESC
-        `);
+            ORDER BY o.created_at DESC, o.id DESC
+            LIMIT $1 OFFSET $2
+        `, [limit, offset]);
+
+        // Get total order count
+        const countResult = await pool.query(
+            'SELECT COUNT(*) FROM orders'
+        );
+
+        const totalOrders = Number(countResult.rows[0].count);
 
         return res.status(200).json({
             message: 'Orders fetched successfully',
             count: result.rows.length,
+            totalOrders,
+            currentPage: page,
+            totalPages: Math.ceil(totalOrders / limit),
             orders: result.rows
         });
 
@@ -200,6 +221,7 @@ const getOrders = async (req, res) => {
         });
     }
 };
+
 // Get order by ID
 const getOrderById = async (req, res) => {
     try {
